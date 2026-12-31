@@ -96,4 +96,18 @@ ext.forkHooks = [
         replace: """val SettingsMenus = listOf(
     ${emojiFont}.EmojiFontSettingsMenu,""",
     ],
+    [
+        name: 'personal-dictionary: reload once per burst of changes',
+        file: "$latin/xlm/UserDictionaryObserver.kt",
+        find: '''            super.onChange(selfChange)
+            updateWords()''',
+        replace: '''            super.onChange(selfChange)
+            org.futo.inputmethod.fork.util.Debounce.run(handler, this, 500L) { updateWords() }''',
+    ],
+    [
+        name: 'personal-dictionary: do not nest the word list in its previous version',
+        file: "$latin/xlm/UserDictionaryObserver.kt",
+        find: '''        words.clear()''',
+        replace: '''        words = mutableListOf()''',
+    ],
 ]

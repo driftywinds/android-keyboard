@@ -80,6 +80,10 @@ Things that are easy to break:
 - **Emoji fonts contain digits, ™, ♥ and so on.** `EmojiFont.looksLikeEmoji` keeps those as text on keys.
 - **Direct boot.** The keyboard runs before first unlock, when the font file is unreadable. `EmojiFont.current` retries rather than caching that as "no font".
 
+## Fix: slow settings import
+
+Importing a backup inserts personal dictionary words one by one, and each insert notifies upstream's `UserDictionaryObserver`. Upstream reloads every word on the main thread each time, into a `subList` of the previous list, so the cost grows steeply (about 900 words stalls the import). Two hooks debounce the reload and start from a fresh list. Drop them if upstream fixes this.
+
 ## Releases
 
 `.github/workflows/fork-release.yml` builds and signs the `stable` flavor. Run it manually, or push a tag starting with `fork-` to also publish a GitHub release. The header of the file lists the four secrets it needs.
