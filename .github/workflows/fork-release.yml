@@ -1,0 +1,157 @@
+# Builds the fork (upstream + fork/) as an APK signed with the release keystore. See AGENTS.md.
+#
+# Required repository secrets:
+#   KEYSTORE_BASE64    the keystore file, base64-encoded
+#   KEYSTORE_PASSWORD
+#   KEY_ALIAS
+#   KEY_PASSWORD       same as KEYSTORE_PASSWORD for PKCS12 keystores
+name: Fork release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: Version name (default is fork-<date>-<commit>)
+        required: false
+        type: string
+      publish:
+        description: Also create a GitHub release
+        required: false
+        default: false
+        type: boolean
+  push:
+    # Prefixed, so that syncing upstream's tags does not start builds
+    tags: ['fork-*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-release-${{ github.ref }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          # Without a keystore the upstream build silently signs with the public debug key
+          missing=0
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Repository secret $name is not set"
+              missing=1
+            fi
+          done
+          exit $missing
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the version code is the commit count
+          submodules: recursive
+
+      - name: Fetch LFS files of submodules
+        run: |
+          # checkout leaves these as pointer files, which would build but break swipe typing
+          git submodule foreach --recursive 'git lfs install --local && git lfs pull'
+          if git submodule foreach --quiet --recursive 'git lfs ls-files' | grep ' - '; then
+            echo "::error::Some LFS files were not downloaded"
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Install Android SDK packages
+        run: |
+          # Keep in step with upstream's .ci/Dockerfile and build.gradle
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$sdkmanager" --licenses > /dev/null
+          "$sdkmanager" --install \
+            "platforms;android-37.1" "build-tools;37.0.0" "ndk;28.2.13676358"
+
+      - name: Set version
+        env:
+          INPUT_VERSION: ${{ inputs.version_name }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version="$GITHUB_REF_NAME"
+          else
+            version="${INPUT_VERSION:-fork-$(date -u +%Y%m%d)-$(git rev-parse --short HEAD)}"
+          fi
+          if ! printf '%s' "$version" | grep -qxE '[A-Za-z0-9][A-Za-z0-9._-]*'; then
+            echo "::error::Version name may only contain letters, digits, '.', '_' and '-'"
+            exit 1
+          fi
+          {
+            echo "VERSION_NAME=$version"
+            # All commits rather than upstream's --first-parent: always grows when merging upstream
+            echo "VERSION_CODE=$(git rev-list --count HEAD)"
+            echo "BRANCH_NAME=$GITHUB_REF_NAME"
+          } >> "$GITHUB_ENV"
+
+      - name: Write signing config
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          # Both files are in upstream's .gitignore and are read by upstream's build.gradle
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode --ignore-garbage > key.jks
+          escape() { printf '%s' "$1" | sed 's/\\/\\\\/g'; } # .properties escape character
+          {
+            echo "storeFile=key.jks"
+            echo "storePassword=$(escape "$KEYSTORE_PASSWORD")"
+            echo "keyAlias=$(escape "$KEY_ALIAS")"
+            echo "keyPassword=$(escape "$KEY_PASSWORD")"
+          } > keystore.properties
+          keytool -list -keystore key.jks -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" > /dev/null \
+            || { echo "::error::Cannot open the keystore: check the secrets"; exit 1; }
+
+      - name: Build
+        run: |
+          ./gradlew -I fork/init.gradle assembleStableRelease --stacktrace \
+            "-Dorg.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8"
+
+      - name: Verify signature
+        id: apk
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          apk="futo-keyboard-$VERSION_NAME.apk"
+          mv build/outputs/apk/stable/release/*-stable-release.apk "$apk"
+          expected=$(keytool -exportcert -keystore key.jks -storepass:env KEYSTORE_PASSWORD \
+            -alias "$KEY_ALIAS" | sha256sum | cut -d' ' -f1)
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk" | tee certs.txt
+          grep -q "$expected" certs.txt \
+            || { echo "::error::The APK is not signed with the release key"; exit 1; }
+          sha256sum "$apk"
+          echo "path=$apk" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: futo-keyboard-${{ env.VERSION_NAME }}
+          path: ${{ steps.apk.outputs.path }}
+          if-no-files-found: error
+
+      - name: Create GitHub release
+        if: github.ref_type == 'tag' || inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK: ${{ steps.apk.outputs.path }}
+        run: |
+          gh release create "$VERSION_NAME" "$APK" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$VERSION_NAME" --generate-notes

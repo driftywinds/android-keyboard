@@ -1,0 +1,99 @@
+// Every place where fork code is spliced into upstream sources. See AGENTS.md.
+//
+// file:    path below java/src
+// find:    text that must occur exactly once in that file, or the build fails
+// replace: what the compiled copy gets instead
+//
+// Use ''' strings: "$" stays literal in them.
+
+final def emojiFont = 'org.futo.inputmethod.fork.emojifont'
+final def latin = 'org/futo/inputmethod/latin'
+
+ext.forkHooks = [
+    [
+        name: 'emoji-font: supply the custom typeface',
+        file: "$latin/uix/actions/EmojiAction.kt",
+        find: '''val Context.compatEmojiTypeface: Typeface? get() = try {''',
+        replace: """val Context.compatEmojiTypeface: Typeface? get() = ${emojiFont}.EmojiFont.typeface(this) ?: try {""",
+    ],
+    [
+        name: 'emoji-font: prefer the custom font over the system font',
+        file: "$latin/uix/theme/Theme.kt",
+        find: '''    compatCache.getOrPut(emoji) { putCompatCache(emoji, compatTypeface) } == 1''',
+        replace: """    ${emojiFont}.EmojiFont.covers(emoji) || compatCache.getOrPut(emoji) { putCompatCache(emoji, compatTypeface) } == 1""",
+    ],
+    [
+        name: 'emoji-font: list emoji that only the custom font has',
+        file: "$latin/uix/theme/Theme.kt",
+        find: '''    compatCache.getOrPut(emoji) { putCompatCache(emoji, compatTypeface) } != 2''',
+        replace: """    ${emojiFont}.EmojiFont.covers(emoji) || compatCache.getOrPut(emoji) { putCompatCache(emoji, compatTypeface) } != 2""",
+    ],
+    [
+        name: 'emoji-font: refresh the typeface when the setting changes',
+        file: "$latin/uix/theme/Theme.kt",
+        find: '''    val emojiTypeface = remember { context.compatEmojiTypeface }''',
+        replace: """    val emojiTypeface = remember(${emojiFont}.EmojiFont.revision) { context.compatEmojiTypeface }""",
+    ],
+    [
+        name: 'emoji-font: emoji panel grid',
+        file: "$latin/uix/actions/emoji/EmojiView.kt",
+        find: '''                            value.emoji,
+                            drawVariantIndicator =''',
+        replace: """                            ${emojiFont}.EmojiFont.display(value.emoji),
+                            drawVariantIndicator =""",
+    ],
+    [
+        name: 'emoji-font: skin tone popup',
+        file: "$latin/uix/actions/EmojiAction.kt",
+        find: '''                                            emoji, modifier = Modifier.align(Alignment.Center),''',
+        replace: """                                            ${emojiFont}.EmojiFont.display(emoji), modifier = Modifier.align(Alignment.Center),""",
+    ],
+    [
+        name: 'emoji-font: suggestion bar typeface',
+        file: "$latin/uix/ActionBar.kt",
+        find: '''.withCustomFont(potentiallyCompatEmojiFont)''',
+        replace: """.let { ${emojiFont}.suggestionStyle(it, word, potentiallyCompatEmojiFont) }""",
+    ],
+    [
+        name: 'emoji-font: suggestion bar text',
+        file: "$latin/uix/ActionBar.kt",
+        find: '''                    AutoFitText(word, style = textStyle, modifier = modifier)''',
+        replace: """                    AutoFitText(if(isEmoji) ${emojiFont}.EmojiFont.display(word) else word, style = textStyle, modifier = modifier)""",
+    ],
+    [
+        name: 'emoji-font: key labels and hints',
+        file: "$latin/uix/BasicThemeProvider.kt",
+        find: '''    ) = kdcMatcher.matchKeyDrawingConfiguration(keyboard, params, key, layer)''',
+        replace: """    ) = kdcMatcher.matchKeyDrawingConfiguration(keyboard, params, key, layer)
+        ?.let { ${emojiFont}.EmojiFont.applyToKey(context, it) }""",
+    ],
+    [
+        name: 'emoji-font: key press preview typeface',
+        file: 'org/futo/inputmethod/keyboard/internal/KeyPreviewView.java',
+        find: '''        setTypeface(mDrawableProvider.selectKeyTypeface(key.selectPreviewTypeface(drawParams)));''',
+        replace: """        setTypeface(${emojiFont}.EmojiFont.keyTypeface(getContext(), key.getPreviewLabel(),
+                mDrawableProvider.selectKeyTypeface(key.selectPreviewTypeface(drawParams))));""",
+    ],
+    [
+        name: 'emoji-font: key press preview text',
+        file: 'org/futo/inputmethod/keyboard/internal/KeyPreviewView.java',
+        find: '''        setTextAndScaleX(key.getWidth(), key.getPreviewLabel());''',
+        replace: """        setTextAndScaleX(key.getWidth(), ${emojiFont}.EmojiFont.keyLabel(getContext(), key.getPreviewLabel()));""",
+    ],
+    [
+        name: 'emoji-font: entry in Keyboard settings',
+        file: "$latin/uix/settings/pages/Typing.kt",
+        find: '''    navPath = "keyboard", registerNavPath = true,
+    settings = listOf(''',
+        replace: """    navPath = "keyboard", registerNavPath = true,
+    settings = listOf(
+        ${emojiFont}.EmojiFontSettingItem,""",
+    ],
+    [
+        name: 'emoji-font: settings page',
+        file: "$latin/uix/settings/SettingsNavigator.kt",
+        find: '''val SettingsMenus = listOf(''',
+        replace: """val SettingsMenus = listOf(
+    ${emojiFont}.EmojiFontSettingsMenu,""",
+    ],
+]

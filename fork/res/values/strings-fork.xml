@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fork_app_name" translatable="false">FUTO Keyboard (fork)</string>
+
+    <string name="fork_emoji_font_title">Emoji font</string>
+    <string name="fork_emoji_font_subtitle">Use your own font file for emoji</string>
+    <string name="fork_emoji_font_choose">Choose font file</string>
+    <string name="fork_emoji_font_choose_subtitle">Select a .ttf or .otf emoji font</string>
+    <string name="fork_emoji_font_loading">Loading…</string>
+    <string name="fork_emoji_font_enable">Use custom emoji font</string>
+    <string name="fork_emoji_font_enable_subtitle">Turn off to go back to the system emoji</string>
+    <string name="fork_emoji_font_remove">Remove font file</string>
+    <string name="fork_emoji_font_error">Could not use this font: %1$s</string>
+    <string name="fork_emoji_font_scope_note">This changes how emoji look inside the keyboard. Apps you type into still draw emoji with their own font. The font file is not included in settings backups.</string>
+</resources>

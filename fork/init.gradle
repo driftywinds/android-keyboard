@@ -1,0 +1,93 @@
+// Applies the fork on top of the untouched upstream build. See AGENTS.md.
+//
+//     ./gradlew -I fork/init.gradle assembleStableRelease
+//
+// java/src is copied to build/fork/src, the hooks in hooks.gradle are applied to the copy, and the
+// app is compiled from the copy together with fork/src and fork/res.
+
+final File forkDir = buildscript.sourceFile.parentFile
+
+gradle.rootProject { root ->
+    root.apply from: new File(forkDir, 'hooks.gradle')
+    final def hooks = root.ext.forkHooks
+    final File hookedSrc = new File(root.projectDir, 'build/fork/src')
+
+    final def syncForkSources = root.tasks.register('syncForkSources', Sync) {
+        group = 'fork'
+        description = 'Copies java/src to build/fork/src and applies the fork hooks.'
+
+        inputs.file(new File(forkDir, 'hooks.gradle'))
+        inputs.file(new File(forkDir, 'init.gradle'))
+        from(new File(root.projectDir, 'java/src'))
+        into(hookedSrc)
+
+        doLast {
+            final def broken = []
+            hooks.groupBy { it.file }.each { path, fileHooks ->
+                final File file = new File(hookedSrc, path)
+                if (!file.isFile()) {
+                    fileHooks.each { broken << "${it.name}\n    ${path} no longer exists" }
+                    return
+                }
+
+                // Windows checkouts may have CRLF line endings
+                String text = file.getText('UTF-8').replace('\r\n', '\n')
+                fileHooks.each { hook ->
+                    final String find = hook.find.replace('\r\n', '\n')
+                    final int count = (text.length() - text.replace(find, '').length()).intdiv(find.length())
+                    if (count == 1) {
+                        text = text.replace(find, hook.replace.replace('\r\n', '\n'))
+                    } else {
+                        broken << "${hook.name}\n    expected 1 match in java/src/${path}, found ${count}"
+                    }
+                }
+                file.setText(text, 'UTF-8')
+            }
+
+            if (broken) {
+                throw new GradleException(
+                    "Upstream changed code that the fork hooks into. Update 'find' in fork/hooks.gradle:\n\n" +
+                        broken.collect { "  ${it}" }.join('\n'))
+            }
+            logger.lifecycle("Applied ${hooks.size()} fork hooks")
+        }
+    }
+
+    root.plugins.withId('com.android.application') {
+        root.extensions.getByName('androidComponents').finalizeDsl({ android ->
+            final File upstreamSrc = new File(root.projectDir, 'java/src')
+            android.sourceSets.each { sourceSet ->
+                [sourceSet.java, sourceSet.kotlin].each { dirs ->
+                    final def current = dirs.srcDirs
+                    if (current.contains(upstreamSrc)) {
+                        dirs.srcDirs = current.collect { it == upstreamSrc ? hookedSrc : it }
+                    }
+                }
+            }
+
+            final def main = android.sourceSets.getByName('main')
+            main.java.srcDir(new File(forkDir, 'src'))
+            main.kotlin.srcDir(new File(forkDir, 'src'))
+            main.res.srcDir(new File(forkDir, 'res'))
+
+            // Its own ID, so that it installs next to the official app
+            android.defaultConfig.applicationId = "io.github.driftywinds.futokeyboard"
+
+            // Build types take priority over main and the flavors, so these override upstream's
+            ['debug', 'release'].each { name ->
+                final def buildType = android.sourceSets.getByName(name)
+                if (new File(root.projectDir, "src/${name}").exists()) {
+                    throw new GradleException("Upstream now has src/${name}: merge its manifest into fork/")
+                }
+                buildType.manifest.srcFile(new File(forkDir, 'AndroidManifest.xml'))
+                buildType.res.srcDir(new File(forkDir, 'res-override'))
+            }
+        } as Action)
+
+        root.afterEvaluate {
+            // Upstream generates a source file into java/src
+            syncForkSources.configure { dependsOn 'updateLocales' }
+            root.tasks.named('preBuild') { dependsOn syncForkSources }
+        }
+    }
+}
