@@ -71,7 +71,7 @@ gradle.rootProject { root ->
             main.res.srcDir(new File(forkDir, 'res'))
 
             // Its own ID, so that it installs next to the official app
-            android.defaultConfig.applicationId = "io.github.driftywinds.futokeyboard"
+            android.defaultConfig.applicationId = "com.dw.fkeyboard"
 
             // Build types take priority over main and the flavors, so these override upstream's
             ['debug', 'release'].each { name ->

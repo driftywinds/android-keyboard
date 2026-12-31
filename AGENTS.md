@@ -63,7 +63,7 @@ If `.ci/Dockerfile` or `ndkVersion` changed, update the SDK versions in `fork-re
 
 ## App identity
 
-The fork installs next to the official app: application ID `io.github.driftywinds.futokeyboard` (set in `fork/init.gradle`), name "FUTO Keyboard (fork)" and a purple icon. Changing the ID makes a different app: users lose their settings unless they export them first.
+The fork installs next to the official app: application ID `com.dw.fkeyboard` (set in `fork/init.gradle`), name "FUTO Keyboard (fork)" and a purple icon. Changing the ID makes a different app: users lose their settings unless they export them first.
 
 The Kotlin namespace is still `org.futo.inputmethod.latin`, so class names keep it. Code that needs the ID must use `BuildConfig.APPLICATION_ID` or `context.packageName`; after an upstream merge, look for new code that hard-codes `org.futo.inputmethod.latin` as the installed package.
 
